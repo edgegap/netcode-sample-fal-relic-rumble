@@ -38,9 +38,10 @@ itself 20 seconds after it. A match runs on one 0.25 vCPU server.
 
 - A fal account with a few dollars of credit. All the assets here cost about $6.30 at list prices
   ([PROMPTS.md](PROMPTS.md) has every prompt, model and price).
-- An Edgegap account (app.edgegap.com). The free tier is enough: one matchmaker that stops about
-  3 hours after each start.
-- A GitHub repo. GitHub Actions builds the server image, so you don't need Docker.
+- An Edgegap account (app.edgegap.com) and an API token. The free tier is enough: one matchmaker
+  that stops about 3 hours after each start.
+- Docker for `scripts/edgegap-setup.mjs`, or a GitHub repo whose **Server image** workflow builds
+  the image (secret `EDGEGAP_API_TOKEN`).
 - A coding agent (Claude Code, Codex, Cursor...) with two connections:
   - fal: the `genmedia` CLI (`genmedia setup`), or the fal MCP server
     (`claude mcp add --transport http --scope user fal https://mcp.fal.ai/mcp-relay`);
@@ -110,20 +111,88 @@ npm run test:local      # two headless players play a full match on a local serv
 npm run server          # then open the page and click "Local server :7777" in two tabs
 ```
 
-## Step 4: Image, app version, matchmaker
+## Step 4: Image, app version, matchmaker (Set up with the API)
 
-1. **Image.** In GitHub: variable `EDGEGAP_REGISTRY_PROJECT` and secrets
-   `EDGEGAP_REGISTRY_USERNAME`, `EDGEGAP_REGISTRY_TOKEN` (Edgegap dashboard > Container Registry).
-   The **Server image** workflow tests, builds and pushes `relic-rumble:<YYYYMMDD-HHMM>`.
-2. **App version.** With the Edgegap MCP: `edgegap_create_app`, then `edgegap_create_app_version`
-   with the pushed tag, port 7777 protocol WS named `gameport` with TLS Upgrade on, 256 vCPU units,
-   512 MB, restart policy `never`, max duration 30 minutes, and env `EMPTY_TIMEOUT_S=15`,
-   `FIRST_JOIN_TIMEOUT_S=60`, `RESULTS_SECONDS=8`, `IDLE_TIMEOUT_S=75`. The same fields exist in
-   the dashboard.
-3. **Matchmaker.** Put the version name and your page's origin in
-   [`matchmaker/rumble.json`](matchmaker/rumble.json), then dashboard > Matchmakers > Create
-   Matchmaker > upload > Create and Start. Copy its API URL and Auth Token into
-   `client/config.local.js` (same shape as `client/config.js`, git-ignored).
+One script does every account step with the Edgegap API (v3), no dashboard needed. Create an API
+token (Edgegap dashboard > Account > API tokens), then:
+
+```bash
+export EDGEGAP_API_TOKEN="token <your API token>"
+```
+
+```bash
+node scripts/edgegap-setup.mjs --origin https://<user>.github.io
+```
+
+PowerShell: `$env:EDGEGAP_API_TOKEN = "token <your API token>"`, then the same `node` command. The
+script creates your container registry if needed, builds the server image, pushes it with
+short-lived credentials (deleted right after the push), creates the app `relic-rumble` and a
+version named with a UTC timestamp (port 7777 WS named `gameport` with TLS Upgrade on, 256 vCPU
+units, 512 MB, restart policy `never`, max duration 30 minutes, env `EMPTY_TIMEOUT_S=15`,
+`FIRST_JOIN_TIMEOUT_S=60`, `RESULTS_SECONDS=8`, `IDLE_TIMEOUT_S=75`), then creates and starts a free
+matchmaker from [`matchmaker/rumble.json`](matchmaker/rumble.json) and prints its URL and token.
+`--origin` adds the origin that serves your page to `allowed_cors_origins` (`http://localhost:8080`
+is already there). It is idempotent: it reuses the registry, the app and a matchmaker with the same
+`--name` (default `relic-rumble`). Other options: `--app`, `--version <tag>`, `--skip-image` (reuse
+`--version`, no Docker), `--delete` (stop and remove the matchmaker). It needs Node.js 22 and Docker.
+
+Copy the printed URL and token into `client/config.local.js` (git-ignored, same shape as
+`client/config.js`) and serve `client/` as in Step 3. The token is the matchmaker's client token,
+made to ship in game pages.
+
+### The same steps with curl
+
+`$EDGEGAP_API_TOKEN` holds `token <your API token>`; `<tag>` is a UTC timestamp such as `20261217-1530`.
+
+1. **Registry** (idempotent, no body; returns `registry_host` and `project`):
+
+   ```bash
+   curl -X POST https://api.edgegap.com/v3/container-registry -H "Authorization: $EDGEGAP_API_TOKEN"
+   ```
+
+2. **Short-lived credentials** (returns `id`, `username`, `secret`), then log in, build, push, and delete them:
+
+   ```bash
+   curl -X POST https://api.edgegap.com/v3/container-registry/short-lived-credentials -H "Authorization: $EDGEGAP_API_TOKEN" -H "Content-Type: application/json" -d '{"label":"relic-rumble"}'
+   ```
+
+   ```bash
+   echo "<secret>" | docker login registry.edgegap.com --username "<username>" --password-stdin
+   ```
+
+   ```bash
+   docker build --platform linux/amd64 -f server/Dockerfile -t registry.edgegap.com/<project>/relic-rumble:<tag> . && docker push registry.edgegap.com/<project>/relic-rumble:<tag>
+   ```
+
+   ```bash
+   curl -X DELETE https://api.edgegap.com/v3/container-registry/short-lived-credentials/<id> -H "Authorization: $EDGEGAP_API_TOKEN"
+   ```
+
+3. **App and version**:
+
+   ```bash
+   curl -X POST https://api.edgegap.com/v1/app -H "Authorization: $EDGEGAP_API_TOKEN" -H "Content-Type: application/json" -d '{"name":"relic-rumble","is_active":true,"image":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="}'
+   ```
+
+   ```bash
+   curl -X POST https://api.edgegap.com/v1/app/relic-rumble/version -H "Authorization: $EDGEGAP_API_TOKEN" -H "Content-Type: application/json" -d '{"name":"<tag>","is_active":true,"docker_repository":"registry.edgegap.com","registry_profile":"Edgegap","docker_image":"<project>/relic-rumble","docker_tag":"<tag>","req_cpu":256,"req_memory":512,"req_video":0,"max_duration":30,"restart_policy":"never","ports":[{"name":"gameport","port":7777,"protocol":"WS","to_check":true,"tls_upgrade":true}],"envs":[{"key":"EMPTY_TIMEOUT_S","value":"15","is_hidden":false},{"key":"FIRST_JOIN_TIMEOUT_S","value":"60","is_hidden":false},{"key":"RESULTS_SECONDS","value":"8","is_hidden":false},{"key":"IDLE_TIMEOUT_S","value":"75","is_hidden":false}]}'
+   ```
+
+4. **Matchmaker**: set `profiles.rumble.application.version` in `matchmaker/rumble.json` to `<tag>` (and add your page's origin to `allowed_cors_origins`), then create the instance with that file as `config`, start it, and read its URL and token:
+
+   ```bash
+   curl -X POST https://api.edgegap.com/v3/managed-services/matchmaking/instances -H "Authorization: $EDGEGAP_API_TOKEN" -H "Content-Type: application/json" -d '{"name":"relic-rumble","config":<contents of matchmaker/rumble.json>,"tier":"free","location":null,"service_version":"3.3.3"}'
+   ```
+
+   ```bash
+   curl -X POST https://api.edgegap.com/v3/managed-services/matchmaking/instances/<id>/start -H "Authorization: $EDGEGAP_API_TOKEN"
+   ```
+
+   ```bash
+   curl https://api.edgegap.com/v3/managed-services/matchmaking/instances/<id>/access -H "Authorization: $EDGEGAP_API_TOKEN"
+   ```
+
+Prefer the dashboard? Container Registry, Applications and Matchmakers there offer the same steps.
 
 The matchmaker Auth Token is a client token, made to ship in game pages. Never put your Edgegap
 API token in the page, the repo or the image.
@@ -131,7 +200,7 @@ API token in the page, the repo or the image.
 ## Step 5: Prove it, then clean up
 
 ```bash
-MM_URL=https://<id>.edgegap.net MM_TOKEN=<auth token> node tests/e2e.mjs rumble 2
+MM_URL=<printed URL> MM_TOKEN=<printed token> node tests/e2e.mjs rumble 2
 ```
 
 Both players must land on one deployment, see a result, and the deployment must stop itself. Then
@@ -152,6 +221,7 @@ anyway) and check that no deployment of yours is still running.
 | `tests/` | Local match test and matchmaker end-to-end test |
 | `art/` | fal scripts, concept images |
 | `matchmaker/rumble.json` | Matchmaker config template |
+| `scripts/edgegap-setup.mjs` | Registry, image, app version and matchmaker from the Edgegap API |
 
 ## Licence
 
