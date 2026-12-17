@@ -1,5 +1,4 @@
-// Matchmaker settings: the API URL and Auth Token from the Edgegap dashboard (Matchmaker > your
-// matchmaker). Override them in config.local.js next to this file (git-ignored, same shape), or
+// Matchmaker settings: the URL and token printed by scripts/edgegap-setup.mjs (or from GET .../instances/<id>/access). Override them in config.local.js next to this file (git-ignored, same shape), or
 // with ?mm=<url>&token=<token> in the page URL.
 //
 // The Auth Token is the matchmaker's client token: it is made to ship in game clients and gives
