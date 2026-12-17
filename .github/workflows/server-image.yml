@@ -66,7 +66,8 @@ jobs:
         if: always() && steps.registry.outputs.cred_id != ''
         env:
           EDGEGAP_API_TOKEN: ${{ secrets.EDGEGAP_API_TOKEN }}
-        run: curl -fsS -X DELETE "https://api.edgegap.com/v3/container-registry/short-lived-credentials/${{ steps.registry.outputs.cred_id }}" -H "Authorization: $EDGEGAP_API_TOKEN"
+        run: |
+          curl -fsS -X DELETE "https://api.edgegap.com/v3/container-registry/short-lived-credentials/${{ steps.registry.outputs.cred_id }}" -H "Authorization: $EDGEGAP_API_TOKEN"
 
       - name: Summary
         run: echo "Pushed ${{ steps.registry.outputs.image }}:${{ steps.tag.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
